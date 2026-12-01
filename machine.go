@@ -113,8 +113,9 @@ func (m *Machine) Send(event Event) {
 }
 
 // SendSync sends an event and waits for it to be processed.
-// It blocks until the event loop processes the event and returns any error.
-// Returns the FSM context error if the machine is stopped while waiting.
+// Unlike Send it never drops the event: it blocks while the queue is full,
+// then until the event loop has processed the event, and returns any error.
+// Returns the FSM context error if the machine stops while it is waiting.
 //
 // SendSync must NOT be called from within FSM callbacks (OnEnter, OnExit,
 // Guard, Action, Condition). The event loop is single-threaded and cannot
@@ -130,7 +131,11 @@ func (m *Machine) SendSync(event Event) error {
 			done:     done,
 		},
 	}
-	m.Send(wrapper)
+	select {
+	case m.events <- wrapper:
+	case <-m.ctx.Done():
+		return m.ctx.Err()
+	}
 	select {
 	case err := <-done:
 		return err

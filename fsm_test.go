@@ -1241,3 +1241,98 @@ func assertTimerActionBeforeTransition(t *testing.T, m *Machine, stateAtAction <
 		t.Fatalf("barrier: %v", err)
 	}
 }
+
+// SendSync must wait for queue space instead of dropping the event and then
+// waiting forever for a result that never comes.
+func TestSendSyncWaitsForFullQueue(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+
+	def := NewDefinition().
+		State(stateA).
+		State(stateB).
+		State(stateC).
+		Transition(stateA, evGo, stateB, WithAction(func(c *Context) error {
+			close(entered)
+			<-release
+			return nil
+		})).
+		Transition(stateB, evNext, stateC).
+		Initial(stateA)
+
+	m, err := def.Build(WithEventQueueSize(1))
+	if err != nil {
+		t.Fatalf("build failed: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := m.Start(ctx); err != nil {
+		t.Fatalf("start failed: %v", err)
+	}
+	defer func() { _ = m.Stop() }()
+
+	m.Send(Event{ID: evGo})
+	<-entered
+	m.Send(Event{ID: "filler"})
+
+	result := make(chan error, 1)
+	go func() { result <- m.SendSync(Event{ID: evNext}) }()
+
+	// Let SendSync reach the full queue before the loop drains it.
+	time.Sleep(20 * time.Millisecond)
+	close(release)
+
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatalf("SendSync: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("SendSync did not return; event was dropped")
+	}
+	if got := m.CurrentState(); got != stateC {
+		t.Fatalf("state = %s, want %s", got, stateC)
+	}
+}
+
+func TestSendSyncReturnsWhenMachineStopsWithFullQueue(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+
+	def := NewDefinition().
+		State(stateA).
+		State(stateB).
+		Transition(stateA, evGo, stateB, WithAction(func(c *Context) error {
+			close(entered)
+			<-release
+			return nil
+		})).
+		Initial(stateA)
+
+	m, err := def.Build(WithEventQueueSize(1))
+	if err != nil {
+		t.Fatalf("build failed: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := m.Start(ctx); err != nil {
+		t.Fatalf("start failed: %v", err)
+	}
+	defer func() { close(release); _ = m.Stop() }()
+
+	m.Send(Event{ID: evGo})
+	<-entered
+	m.Send(Event{ID: "filler"})
+
+	result := make(chan error, 1)
+	go func() { result <- m.SendSync(Event{ID: "blocked"}) }()
+	cancel()
+
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("SendSync error = %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("SendSync did not return after the machine stopped")
+	}
+}
