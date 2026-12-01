@@ -135,6 +135,30 @@ def := librefsm.NewDefinition().
     Initial(StateOff)
 ```
 
+## Execution Model
+
+- One event loop goroutine processes queued events in order. Guards, transition actions, `OnEnter`, `OnExit`, conditions and timer actions all run on it while it holds the machine lock, so they must not call locking `Machine` methods such as `CurrentState`, `IsInState` or `SendSync`. Use `ctx.Send` to queue follow-up events.
+- `Send` never blocks: when the queue (default 100, see `WithEventQueueSize`) is full, the event is dropped and an error is logged. `SendSync` never drops: it waits for queue space, then for the event to be processed, and returns the context error if the machine stops first.
+- A firing timer queues its event like `Send`. A timer action (the optional callback of `WithTimeout`, `WithTimeoutTransition` and `Context.StartTimer`) runs on the event loop immediately before that event is processed.
+- Restarting a timer under the same name replaces it; a fire of the old timer that was already in flight is discarded.
+
+## Transition Semantics
+
+A transition exits states from the current leaf up to, but not including, the least common ancestor (LCA) of the leaf and the target, runs the transition action, then enters states from the LCA down to the target. The target's `DefaultChild` chain is then entered. The LCA of a state and one of its ancestors is that ancestor, and the LCA of a state with itself is the state. This gives the following behavior for transitions that stay within a state:
+
+| Transition | Callbacks |
+|---|---|
+| `a -> a` (self-transition on a leaf) | transition action, `OnEnter(a)`. `OnExit(a)` does not run. |
+| `child -> parent` | `OnExit(child)`, transition action, `OnEnter(parent)`, then `parent`'s default child is entered. `OnExit(parent)` does not run, although `OnEnter(parent)` runs again. |
+| `parent -> parent` while in `child` | Same as `child -> parent`: the current leaf is the exit origin, regardless of which state declared the transition. |
+| `parent -> child` | `OnEnter(child)` only. |
+
+Because the re-entered state is never exited, its timers are not cleaned up: state-scoped timers it started and timers declared with `WithTimer` keep running, unless `OnEnter` restarts them by name. Its declarative timeout (`WithTimeout`/`WithTimeoutTransition`) is restarted on re-entry.
+
+The state change callback fires only when the leaf state differs before and after the transition. `a -> a`, and `child -> parent` that ends in the same default child, do not fire it.
+
+`SetState` uses the same exit/enter rules, except that `SetState` to the current leaf does nothing, and the state change callback fires on every other call, even when the resulting leaf equals the previous one.
+
 ## Documentation
 
 See [example_test.go](example_test.go) for comprehensive examples including:
