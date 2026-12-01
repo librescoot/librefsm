@@ -30,42 +30,42 @@ func (m *Machine) startTimerInternalWithAction(name string, duration time.Durati
 		delete(m.timers, name)
 	}
 
-	// Create new timer
-	t := time.AfterFunc(duration, func() {
-		m.timerMu.Lock()
-		// Check timer still exists (wasn't cancelled)
-		entry, ok := m.timers[name]
-		if ok {
-			timerAction := entry.action
-			delete(m.timers, name)
-			m.timerMu.Unlock()
-
-			m.logger.Debug("timer fired", "name", name, "event", event.ID)
-
-			// Run action callback before sending event
-			if timerAction != nil {
-				ctx := m.makeContext(nil)
-				if err := timerAction(ctx); err != nil {
-					m.logger.Error("timer action failed", "name", name, "error", err)
-				}
-			}
-
-			m.Send(event)
-		} else {
-			m.timerMu.Unlock()
-		}
-	})
-
-	m.timers[name] = &timerEntry{
-		timer:      t,
+	entry := &timerEntry{
 		event:      event,
 		scope:      scope,
 		ownerState: owner,
 		duration:   duration,
 		action:     action,
 	}
+	entry.timer = time.AfterFunc(duration, func() { m.fireTimer(name, entry) })
+	m.timers[name] = entry
 
 	m.logger.Debug("timer started", "name", name, "duration", duration, "event", event.ID)
+}
+
+// fireTimer delivers an expired timer's event. Stop cannot recall a callback
+// that is already waiting for timerMu, so a fire is honored only while its
+// own entry is still registered under the name; a restarted timer has
+// replaced it.
+func (m *Machine) fireTimer(name string, entry *timerEntry) {
+	m.timerMu.Lock()
+	if m.timers[name] != entry {
+		m.timerMu.Unlock()
+		return
+	}
+	delete(m.timers, name)
+	m.timerMu.Unlock()
+
+	m.logger.Debug("timer fired", "name", name, "event", entry.event.ID)
+
+	if entry.action != nil {
+		ctx := m.makeContext(nil)
+		if err := entry.action(ctx); err != nil {
+			m.logger.Error("timer action failed", "name", name, "error", err)
+		}
+	}
+
+	m.Send(entry.event)
 }
 
 // StartTimer starts a named timer (global scope by default from external calls)

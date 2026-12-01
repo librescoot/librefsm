@@ -1226,3 +1226,35 @@ func TestEnterNonDefaultChildFromOutsideGroupSkipsDefault(t *testing.T) {
 		t.Errorf("child entries = %v, want exactly [%s] with no %s", entries, stateChild2, stateChild1)
 	}
 }
+
+// A fire that lost the race with a restart of the same timer name must not
+// consume the replacement timer or deliver its event early.
+func TestStaleTimerFireKeepsRestartedTimer(t *testing.T) {
+	def := NewDefinition().
+		State(stateA).
+		State(stateB).
+		Transition(stateA, evTimeout, stateB).
+		Initial(stateA)
+
+	m, err := def.Build()
+	if err != nil {
+		t.Fatalf("build failed: %v", err)
+	}
+
+	m.StartTimer("t", time.Hour, Event{ID: evTimeout})
+	m.timerMu.Lock()
+	stale := m.timers["t"]
+	m.timerMu.Unlock()
+
+	m.StartTimer("t", time.Hour, Event{ID: evTimeout})
+	defer m.StopAllTimers()
+
+	m.fireTimer("t", stale)
+
+	if !m.TimerActive("t") {
+		t.Fatal("restarted timer was removed by the stale fire")
+	}
+	if n := len(m.events); n != 0 {
+		t.Fatalf("stale fire queued %d events, want 0", n)
+	}
+}
