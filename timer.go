@@ -58,14 +58,22 @@ func (m *Machine) fireTimer(name string, entry *timerEntry) {
 
 	m.logger.Debug("timer fired", "name", name, "event", entry.event.ID)
 
-	if entry.action != nil {
-		ctx := m.makeContext(nil)
-		if err := entry.action(ctx); err != nil {
-			m.logger.Error("timer action failed", "name", name, "error", err)
-		}
+	if entry.action == nil {
+		m.Send(entry.event)
+		return
 	}
+	m.Send(Event{
+		ID:      entry.event.ID,
+		Payload: &timerEventPayload{original: entry.event.Payload, action: entry.action, name: name},
+	})
+}
 
-	m.Send(entry.event)
+// timerEventPayload carries a timer action to the event loop, which runs it
+// under the machine lock immediately before processing the timer's event.
+type timerEventPayload struct {
+	original any
+	action   func(*Context) error
+	name     string
 }
 
 // StartTimer starts a named timer (global scope by default from external calls)

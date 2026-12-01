@@ -238,16 +238,20 @@ func (m *Machine) eventLoop() {
 			return
 		case event := <-m.events:
 			var syncDone chan error
+			var timer *timerEventPayload
 			payload := event.Payload
 
-			// Handle sync events
-			if sp, ok := payload.(*syncEventPayload); ok {
-				syncDone = sp.done
-				payload = sp.original
+			switch p := payload.(type) {
+			case *syncEventPayload:
+				syncDone = p.done
+				payload = p.original
+			case *timerEventPayload:
+				timer = p
+				payload = p.original
 			}
 
 			actualEvent := Event{ID: event.ID, Payload: payload}
-			err := m.processEvent(actualEvent)
+			err := m.processEvent(actualEvent, timer)
 
 			if syncDone != nil {
 				syncDone <- err
@@ -256,10 +260,17 @@ func (m *Machine) eventLoop() {
 	}
 }
 
-// processEvent handles a single event
-func (m *Machine) processEvent(event Event) error {
+// processEvent handles a single event, first running the action of the timer
+// that produced it, if any.
+func (m *Machine) processEvent(event Event, timer *timerEventPayload) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+
+	if timer != nil {
+		if err := timer.action(m.makeContext(nil)); err != nil {
+			m.logger.Error("timer action failed", "name", timer.name, "error", err)
+		}
+	}
 
 	m.logger.Debug("processing event", "event", event.ID, "state", m.currentState)
 

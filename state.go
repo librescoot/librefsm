@@ -18,8 +18,8 @@ type State struct {
 	// Declarative timeout: auto-started on entry, auto-cancelled on exit
 	Timeout       time.Duration
 	TimeoutEvent  EventID
-	TimeoutAction func(*Context) error // Optional callback to run before sending timeout event
-	TimeoutTarget StateID               // If set, auto-creates transition on timeout (with generated event)
+	TimeoutAction func(*Context) error // Optional callback run on the event loop just before the timeout event is processed
+	TimeoutTarget StateID              // If set, auto-creates transition on timeout (with generated event)
 
 	// Declared timers (for auto-cleanup on state exit)
 	DeclaredTimers []string
@@ -64,7 +64,9 @@ func WithOnExit(fn func(*Context) error) StateOption {
 }
 
 // WithTimeout sets a declarative timeout that auto-starts on entry.
-// An optional third argument specifies a callback to run before the timeout event is sent.
+// An optional third argument specifies a callback that runs on the event
+// loop, under the machine lock like other callbacks, immediately before the
+// timeout event is processed.
 func WithTimeout(duration time.Duration, event EventID, action ...func(*Context) error) StateOption {
 	return func(s *State) {
 		s.Timeout = duration
@@ -77,7 +79,8 @@ func WithTimeout(duration time.Duration, event EventID, action ...func(*Context)
 
 // WithTimeoutTransition sets a declarative timeout that automatically transitions to the target state.
 // The transition is auto-created during Build() with a generated internal event.
-// An optional third argument specifies a callback to run before the timeout transition occurs.
+// An optional third argument specifies a callback that runs on the event
+// loop immediately before the timeout transition.
 func WithTimeoutTransition(duration time.Duration, target StateID, action ...func(*Context) error) StateOption {
 	return func(s *State) {
 		s.Timeout = duration

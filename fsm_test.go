@@ -464,15 +464,12 @@ func TestDeclarativeTimeout(t *testing.T) {
 }
 
 func TestDeclarativeTimeoutWithCallback(t *testing.T) {
-	var callbackRan bool
-	var callbackRanBeforeTransition bool
+	stateAtAction := make(chan StateID, 1)
 
 	def := NewDefinition().
 		State(stateA,
 			WithTimeout(50*time.Millisecond, evTimeout, func(c *Context) error {
-				callbackRan = true
-				// Check we're still in state A (callback runs before event)
-				callbackRanBeforeTransition = c.CurrentState() == stateA
+				stateAtAction <- c.state
 				return nil
 			}),
 		).
@@ -493,16 +490,7 @@ func TestDeclarativeTimeoutWithCallback(t *testing.T) {
 	}
 	defer m.Stop()
 
-	// Wait for timeout
-	time.Sleep(100 * time.Millisecond)
-
-	if !callbackRan {
-		t.Error("timeout callback should have run")
-	}
-
-	if !callbackRanBeforeTransition {
-		t.Error("timeout callback should run before transition (while still in state A)")
-	}
+	assertTimerActionBeforeTransition(t, m, stateAtAction)
 
 	if m.CurrentState() != stateB {
 		t.Errorf("expected state %s after timeout, got %s", stateB, m.CurrentState())
@@ -553,15 +541,13 @@ func TestImperativeTimer(t *testing.T) {
 }
 
 func TestImperativeTimerWithCallback(t *testing.T) {
-	var callbackRan bool
-	var callbackRanBeforeTransition bool
+	stateAtAction := make(chan StateID, 1)
 
 	def := NewDefinition().
 		State(stateA,
 			WithOnEnter(func(c *Context) error {
 				c.StartTimer("test", 50*time.Millisecond, Event{ID: evTimeout}, func(ctx *Context) error {
-					callbackRan = true
-					callbackRanBeforeTransition = ctx.CurrentState() == stateA
+					stateAtAction <- ctx.state
 					return nil
 				})
 				return nil
@@ -584,16 +570,7 @@ func TestImperativeTimerWithCallback(t *testing.T) {
 	}
 	defer m.Stop()
 
-	// Wait for timer
-	time.Sleep(100 * time.Millisecond)
-
-	if !callbackRan {
-		t.Error("timer callback should have run")
-	}
-
-	if !callbackRanBeforeTransition {
-		t.Error("timer callback should run before transition (while still in state A)")
-	}
+	assertTimerActionBeforeTransition(t, m, stateAtAction)
 
 	if m.CurrentState() != stateB {
 		t.Errorf("expected state %s after timer, got %s", stateB, m.CurrentState())
@@ -891,14 +868,12 @@ func TestTimeoutTransition(t *testing.T) {
 }
 
 func TestTimeoutTransitionWithCallback(t *testing.T) {
-	var callbackRan bool
-	var callbackRanBeforeTransition bool
+	stateAtAction := make(chan StateID, 1)
 
 	def := NewDefinition().
 		State(stateA,
 			WithTimeoutTransition(50*time.Millisecond, stateB, func(c *Context) error {
-				callbackRan = true
-				callbackRanBeforeTransition = c.CurrentState() == stateA
+				stateAtAction <- c.state
 				return nil
 			}),
 		).
@@ -918,16 +893,7 @@ func TestTimeoutTransitionWithCallback(t *testing.T) {
 	}
 	defer m.Stop()
 
-	// Wait for timeout
-	time.Sleep(100 * time.Millisecond)
-
-	if !callbackRan {
-		t.Error("timeout callback should have run")
-	}
-
-	if !callbackRanBeforeTransition {
-		t.Error("timeout callback should run before transition (while still in state A)")
-	}
+	assertTimerActionBeforeTransition(t, m, stateAtAction)
 
 	if m.CurrentState() != stateB {
 		t.Errorf("expected state %s after timeout transition, got %s", stateB, m.CurrentState())
@@ -1256,5 +1222,22 @@ func TestStaleTimerFireKeepsRestartedTimer(t *testing.T) {
 	}
 	if n := len(m.events); n != 0 {
 		t.Fatalf("stale fire queued %d events, want 0", n)
+	}
+}
+
+// assertTimerActionBeforeTransition waits for a timer action to report the
+// state it ran in, then lets the event loop finish the timer's event.
+func assertTimerActionBeforeTransition(t *testing.T, m *Machine, stateAtAction <-chan StateID) {
+	t.Helper()
+	select {
+	case s := <-stateAtAction:
+		if s != stateA {
+			t.Errorf("timer action ran in state %s, want %s (before the transition)", s, stateA)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timer action did not run")
+	}
+	if err := m.SendSync(Event{ID: "barrier"}); err != nil {
+		t.Fatalf("barrier: %v", err)
 	}
 }
