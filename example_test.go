@@ -69,13 +69,13 @@ func Example_trafficLight() {
 func Example_vehicleFSM() {
 	// States
 	const (
-		stateInit      librefsm.StateID = "init"
-		stateCondInit  librefsm.StateID = "cond_init"
-		stateStandby   librefsm.StateID = "standby"
-		stateParked    librefsm.StateID = "parked"
-		stateDrive     librefsm.StateID = "drive"
-		stateCondLock  librefsm.StateID = "cond_lock"
-		stateShutdown  librefsm.StateID = "shutting_down"
+		stateInit     librefsm.StateID = "init"
+		stateCondInit librefsm.StateID = "cond_init"
+		stateStandby  librefsm.StateID = "standby"
+		stateParked   librefsm.StateID = "parked"
+		stateDrive    librefsm.StateID = "drive"
+		stateCondLock librefsm.StateID = "cond_lock"
+		stateShutdown librefsm.StateID = "shutting_down"
 	)
 
 	// Events
@@ -90,12 +90,12 @@ func Example_vehicleFSM() {
 
 	// Application data
 	type VehicleData struct {
-		KickstandUp   bool
+		KickstandUp    bool
 		DashboardReady bool
 	}
 
 	vehicle := &VehicleData{
-		KickstandUp:   false,
+		KickstandUp:    false,
 		DashboardReady: true,
 	}
 

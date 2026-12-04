@@ -2,9 +2,9 @@ package librefsm
 
 // Transition defines a state change rule
 type Transition struct {
-	From   StateID // Source state (or "*" for any-state)
-	Event  EventID // Triggering event
-	To     StateID // Target state
+	From   StateID                  // Source state (or "*" for any-state)
+	Event  EventID                  // Triggering event
+	To     StateID                  // Target state
 	Guard  func(ctx *Context) bool  // Optional: must return true to take transition
 	Action func(ctx *Context) error // Optional: runs during transition
 }
